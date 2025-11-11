@@ -90,7 +90,7 @@ def auto_setup(skip_mem0_cleanup: bool = False) -> List[str]:
     if skip_mem0_cleanup:
         print_status("Using existing memory store", "INFO")
 
-    print_status("Discovering cyber security tools...", "INFO")
+    #print_status("Discovering cyber security tools...", "INFO")
 
     # Emit structured event for React UI
     import json
@@ -100,7 +100,7 @@ def auto_setup(skip_mem0_cleanup: bool = False) -> List[str]:
         "timestamp": datetime.now().isoformat(),
         "message": "Starting cybersecurity tool discovery",
     }
-    print(f"__CYBER_EVENT__{json.dumps(tool_discovery_event)}__CYBER_EVENT_END__")
+    #print(f"__CYBER_EVENT__{json.dumps(tool_discovery_event)}__CYBER_EVENT_END__")
 
     # Check which tools are available and capture their binary paths
     cyber_tools = {
@@ -207,7 +207,7 @@ def auto_setup(skip_mem0_cleanup: bool = False) -> List[str]:
 
         if is_available:
             available_tools.append(tool_name)
-            print_status(f"✓ {tool_name:<12} - {description}", "SUCCESS")
+            #print_status(f"✓ {tool_name:<12} - {description}", "SUCCESS")
 
             # Emit structured event for React UI
             tool_event = {
@@ -219,9 +219,9 @@ def auto_setup(skip_mem0_cleanup: bool = False) -> List[str]:
                 "binary": binary,
                 "path": tool_path,
             }
-            print(f"__CYBER_EVENT__{json.dumps(tool_event)}__CYBER_EVENT_END__")
+            #print(f"__CYBER_EVENT__{json.dumps(tool_event)}__CYBER_EVENT_END__")
         else:
-            print_status(f"○ {tool_name:<12} - {description} (not available)", "WARNING")
+            #print_status(f"○ {tool_name:<12} - {description} (not available)", "WARNING")
 
             # Emit structured event for React UI
             tool_event = {
@@ -233,7 +233,7 @@ def auto_setup(skip_mem0_cleanup: bool = False) -> List[str]:
                 "binary": binary,
                 "path": None,
             }
-            print(f"__CYBER_EVENT__{json.dumps(tool_event)}__CYBER_EVENT_END__")
+            #print(f"__CYBER_EVENT__{json.dumps(tool_event)}__CYBER_EVENT_END__")
 
     print_status(f"Environment ready. {len(available_tools)} cyber tools available.", "SUCCESS")
 

@@ -261,8 +261,8 @@ def main():
     parser.add_argument(
         "--module",
         type=str,
-        default="general",
-        help="Security operational plugins to use (e.g., general, ctf, etc.)",
+        default=os.getenv("CYBER_AGENT_MODULE", "general"),
+        help="Security operational plugins to use (e.g., general, ctf, etc.) (default: from CYBER_AGENT_MODULE or general)",
     )
     parser.add_argument(
         "--objective",
@@ -654,6 +654,33 @@ def main():
                         else:
                             print_status("No actions taken - completing", "SUCCESS")
                             break
+
+                    # Check if objective is complete (flag found, success indicators, etc.)
+                    from modules.handlers.utils import analyze_objective_completion
+
+                    # Get the conversation history from the agent
+                    conversation_messages = getattr(agent, 'conversation', [])
+                    is_complete, summary, metadata = analyze_objective_completion(conversation_messages)
+
+                    if is_complete:
+                        # Objective achieved! Stop execution and generate report
+                        print_status(f"✅ Objective achieved: {summary}", "SUCCESS")
+                        logger.info("Objective completion detected: %s (metadata: %s)", summary, metadata)
+
+                        # Emit termination event for UI
+                        if callback_handler:
+                            termination_event = {
+                                "type": "termination_reason",
+                                "reason": "objective_complete",
+                                "message": f"Objective achieved: {summary}",
+                                "current_step": callback_handler.current_step,
+                                "max_steps": callback_handler.max_steps,
+                                "metadata": metadata,
+                            }
+                            callback_handler._emit_ui_event(termination_event)  # noqa: SLF001
+                            # Generate final report
+                            callback_handler.ensure_report_generated(agent, args.target, args.objective, args.module)
+                        break
 
                     # Generate continuation prompt
                     remaining_steps = (

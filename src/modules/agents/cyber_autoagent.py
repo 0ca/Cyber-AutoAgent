@@ -818,6 +818,35 @@ Guidance and tool names in prompts are illustrative, not prescriptive. Always ch
     if module_execution_prompt:
         system_prompt = system_prompt + "\n\n## MODULE EXECUTION GUIDANCE\n" + module_execution_prompt.strip()
 
+    # Log system prompt if DEBUG_TRACES is enabled
+    # Use print() to ensure console output regardless of logger level
+    if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+        prompt_separator = "=" * 80
+        # Print to console for immediate visibility
+        print(f"\n{prompt_separator}")
+        print("🎯 SYSTEM PROMPT (DEBUG_TRACES=true)")
+        print(prompt_separator)
+        print(system_prompt)
+        print(prompt_separator)
+        print()
+        
+        # Also log to file via logger
+        logger.info("\n%s\n🎯 SYSTEM PROMPT (DEBUG_TRACES=true)\n%s\n%s\n%s\n", 
+                   prompt_separator, prompt_separator, system_prompt, prompt_separator)
+        
+        # Save to file for easy viewing
+        try:
+            prompt_file = os.path.join(
+                paths.get("artifacts", "./outputs"), 
+                f"system_prompt_{operation_id}.txt"
+            )
+            with open(prompt_file, "w", encoding="utf-8") as f:
+                f.write(system_prompt)
+            print(f"📝 System prompt saved to: {prompt_file}")
+            logger.info("📝 System prompt saved to: %s", prompt_file)
+        except Exception as e:
+            logger.debug("Could not save system prompt to file: %s", e)
+
     # It works in both CLI and React modes
     from modules.handlers.react.react_bridge_handler import ReactBridgeHandler
 

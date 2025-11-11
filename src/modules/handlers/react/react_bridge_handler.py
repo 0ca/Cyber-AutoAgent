@@ -211,7 +211,27 @@ class ReactBridgeHandler(PrintingCallbackHandler):
         When in swarm operation context, callbacks are attributed to the
         currently active swarm agent for proper visibility in the UI.
         """
-        # Minimal logging for production
+        # Debug logging to see what SDK provides
+        if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+            # Log what fields the SDK is providing
+            has_reasoning = "reasoningText" in kwargs
+            has_message = "message" in kwargs
+            has_data = "data" in kwargs and kwargs["data"]
+            message_role = None
+            message_content_types = []
+            if has_message and isinstance(kwargs.get("message"), dict):
+                message_role = kwargs["message"].get("role")
+                content = kwargs["message"].get("content", [])
+                if isinstance(content, list):
+                    message_content_types = [
+                        item.get("type") if isinstance(item, dict) else type(item).__name__
+                        for item in content
+                    ]
+            
+            logger.info(
+                "SDK CALLBACK: reasoningText=%s, data=%s, message_role=%s, content_types=%s",
+                has_reasoning, has_data, message_role, message_content_types
+            )
 
         # Transform SDK events to UI events
         self._transform_sdk_event(kwargs)
@@ -385,6 +405,11 @@ class ReactBridgeHandler(PrintingCallbackHandler):
         """
         if not text:
             return
+        
+        # Debug logging to see reasoning capture
+        if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+            logger.info("REASONING CAPTURED: %d chars, step=%d", len(text), self.current_step)
+        
         try:
             agent_key = self.current_swarm_agent or "main"
             # Normalize whitespace to compare fragments robustly
@@ -400,6 +425,8 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                         del recent[k]
             # Skip if we've seen this fragment very recently for this agent
             if norm in recent:
+                if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+                    logger.info("REASONING SKIPPED: duplicate within TTL window")
                 return
             recent[norm] = now
             self._recent_reasoning_by_agent[agent_key] = recent
@@ -520,12 +547,12 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                 if isinstance(item, dict) and "text" in item:
                     pass  # Token counting via SDK metrics
 
-        # Emit swarm agent reasoning from assistant message text prior to tool_use blocks
+        # Extract reasoning from assistant message text prior to tool_use blocks
         # This captures agent rationale that may not arrive via reasoningText callbacks.
         # Avoid duplicate emission if explicit reasoningText/streaming already seen for this callback.
+        # Apply to both main agent and swarm agents to ensure reasoning is always captured
         if (
-            self.in_swarm_operation
-            and message.get("role") == "assistant"
+            message.get("role") == "assistant"
             and not getattr(self, "_recent_reasoning_seen", False)
             and not skip_reasoning_extraction
         ):
@@ -537,6 +564,9 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                     if isinstance(block, dict) and isinstance(block.get("text"), str):
                         text_val = block.get("text", "").strip()
                         if text_val:
+                            # Debug logging to track reasoning extraction
+                            if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+                                logger.info("Extracting reasoning from message content: %s chars", len(text_val))
                             # Reuse existing reasoning pipeline (adds swarm_agent metadata and flushes appropriately)
                             self._handle_reasoning(text_val)
                             # Mark so we don't double-extract within same callback
@@ -743,6 +773,13 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                     tool_event["swarm_step"] = self.swarm_agent_steps.get(self.current_swarm_agent, 1)
 
                 self._emit_ui_event(tool_event)
+
+                # Log tool call to console if DEBUG_TRACES is enabled
+                if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+                    agent_prefix = f"[{self.current_swarm_agent}] " if self.in_swarm_operation and self.current_swarm_agent else ""
+                    print(f"\n🔧 TOOL CALL {agent_prefix}{tool_name} (ID: {tool_id})")
+                    print(f"   Input: {tool_input}")
+                    logger.info("TOOL CALL (Step %d): %s - Input: %s", self.current_step, tool_name, tool_input)
 
                 # Also emit tool_invocation_start for compatibility
                 invocation_event = {"type": "tool_invocation_start", "tool_name": tool_name}
@@ -1243,6 +1280,16 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                 )
                 # Emit tool_end after output and invocation_end
                 self._emit_ui_event({"type": "tool_end", **_deferred_tool_end})
+                
+                # Log tool result to console if DEBUG_TRACES is enabled
+                if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+                    agent_prefix = f"[{self.current_swarm_agent}] " if self.in_swarm_operation and self.current_swarm_agent else ""
+                    result_preview = combined_output.strip()[:200] + ("..." if len(combined_output.strip()) > 200 else "")
+                    status_icon = "✅" if success else "❌"
+                    print(f"{status_icon} TOOL RESULT {agent_prefix}{tool_name}")
+                    print(f"   Output: {result_preview}")
+                    logger.info("TOOL RESULT (Step %d): %s - Success: %s", self.current_step, tool_name, success)
+                
                 # Flush reasoning after tool end for swarm
                 if self.in_swarm_operation and self.reasoning_buffer:
                     self._emit_accumulated_reasoning(force=True)
@@ -1377,12 +1424,21 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                 self._tool_running_by_agent[agent_key] = False
         except Exception:
             pass
-        if self.in_swarm_operation and self.reasoning_buffer:
+        
+        # Flush reasoning buffer after tool completes (for both swarm and non-swarm modes)
+        # This ensures captured LLM thinking is emitted before the fallback placeholder logic
+        if self.reasoning_buffer:
+            if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+                logger.info("FLUSHING REASONING BUFFER: %d chars in buffer", 
+                           sum(len(s) for s in self.reasoning_buffer))
             self._emit_accumulated_reasoning(force=True)
 
-        # Ensure exactly one reasoning per step: if none occurred in this step, emit a brief rationale now
+        # Ensure exactly one reasoning per step: if none occurred in this step, emit a brief fallback rationale
+        # This only runs if no real reasoning was emitted (reasoning_required flag still True)
         try:
             if (not self.in_swarm_operation) and bool(getattr(self, "_reasoning_required_for_current_step", False)):
+                if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+                    logger.info("EMITTING FALLBACK REASONING: no real reasoning was emitted")
                 fallback = f"Reviewed {self.last_tool_name or 'tool'} results and determined next action."
                 self._emit_ui_event({"type": "reasoning", "content": fallback})
                 self._emitted_any_reasoning = True
@@ -1869,6 +1925,19 @@ class ReactBridgeHandler(PrintingCallbackHandler):
         if self.in_swarm_operation and self.current_swarm_agent:
             # Add agent name to the event metadata only; avoid prefixing content to prevent duplication in UI
             reasoning_event["swarm_agent"] = self.current_swarm_agent
+
+        # Log LLM reasoning to console if DEBUG_TRACES is enabled
+        # Use print() for immediate console output and logger for file logging
+        if os.getenv("DEBUG_TRACES", "false").lower() == "true":
+            agent_prefix = f"[{self.current_swarm_agent}] " if self.in_swarm_operation and self.current_swarm_agent else ""
+            separator = "─" * 80
+            print(f"\n{separator}")
+            print(f"💭 LLM REASONING {agent_prefix}(Step {self.current_step})")
+            print(separator)
+            print(combined_reasoning)
+            print(separator)
+            print()
+            logger.info("LLM REASONING (Step %d): %s", self.current_step, combined_reasoning)
 
         self._emit_ui_event(reasoning_event)
         # Mark that we have emitted reasoning at least once in this operation
@@ -2772,9 +2841,10 @@ class ReactBridgeHandler(PrintingCallbackHandler):
                 }
             )
 
-            report_content = generate_security_report(
-                target=target, objective=objective, operation_id=self.operation_id, config_data=config_data
-            )
+            # report_content = generate_security_report(
+            #     target=target, objective=objective, operation_id=self.operation_id, config_data=config_data
+            # )
+            report_content = ""
 
             # Accept any non-empty report content
             if isinstance(report_content, str) and report_content.strip():

@@ -76,6 +76,7 @@ MEM0_PROVIDER_MAP: Dict[str, str] = {
     "vllm": "vllm",
     "mistral": "huggingface",
     "sagemaker": "huggingface",
+    "openrouter": "openai",  # Map OpenRouter to OpenAI provider for Mem0 compatibility
 }
 
 
@@ -842,10 +843,14 @@ class ConfigManager:
         elif server == "litellm":
             prefix, model_name = self._split_litellm_model_id(memory_config.embedder.model_id)
             mem0_provider = MEM0_PROVIDER_MAP.get(prefix, "huggingface")
+            
+            # For direct OpenAI provider, use model name without prefix
+            embedder_model_to_use = model_name if mem0_provider == "openai" else memory_config.embedder.model_id
+            
             embedder_config = {
                 "provider": mem0_provider,
                 "config": {
-                    "model": memory_config.embedder.model_id,
+                    "model": embedder_model_to_use,
                     "embedding_dims": memory_config.embedder.dimensions,
                 },
             }
@@ -883,14 +888,33 @@ class ConfigManager:
             # Map LiteLLM model prefix to a Mem0-supported provider (e.g., azure_openai, openai, aws_bedrock)
             prefix, model_name = self._split_litellm_model_id(memory_config.llm.model_id)
             mem0_llm_provider = MEM0_PROVIDER_MAP.get(prefix, "huggingface")
+            
+            # Debug logging to verify Mem0 configuration (using print for visibility)
+            print("\n" + "=" * 80)
+            print("🔍 MEM0 LLM CONFIGURATION DEBUG")
+            print("=" * 80)
+            print(f"MEM0_LLM_MODEL env var: {os.getenv('MEM0_LLM_MODEL')}")
+            print(f"Memory LLM model_id: {memory_config.llm.model_id}")
+            print(f"Extracted prefix: {prefix}")
+            print(f"Extracted model_name: {model_name}")
+            print(f"Mem0 provider (mapped): {mem0_llm_provider}")
+            print("=" * 80 + "\n")
+            
+            # For direct OpenAI provider, use model name without prefix
+            # For other providers, keep the full model ID
+            model_to_use = model_name if mem0_llm_provider == "openai" else memory_config.llm.model_id
+            
             llm_config = {
                 "provider": mem0_llm_provider,
                 "config": {
-                    "model": memory_config.llm.model_id,
+                    "model": model_to_use,
                     "temperature": memory_config.llm.temperature,
                     "max_tokens": memory_config.llm.max_tokens,
                 },
             }
+            
+            print(f"✅ Final model passed to Mem0: {model_to_use}\n")
+            
             if mem0_llm_provider == "azure_openai":
                 llm_config["config"]["model"] = model_name
                 llm_config["config"]["azure_kwargs"] = {
@@ -1107,11 +1131,17 @@ class ConfigManager:
             )
 
         embed_override = os.getenv("CYBER_AGENT_EMBEDDING_MODEL")
+        memory_llm_override = os.getenv("MEM0_LLM_MODEL")
 
         for key in ("memory_llm", "evaluation_llm", "swarm_llm"):
             cfg = defaults.get(key)
             if isinstance(cfg, MemoryLLMConfig):
-                cfg.model_id = llm_cfg.model_id
+                # Only override memory_llm if MEM0_LLM_MODEL is not set
+                if key == "memory_llm" and memory_llm_override:
+                    # Keep the model_id set by _apply_environment_overrides
+                    pass
+                else:
+                    cfg.model_id = llm_cfg.model_id
                 cfg.provider = ModelProvider.LITELLM
                 cfg.parameters["temperature"] = cfg.temperature
                 cfg.parameters["max_tokens"] = cfg.max_tokens
